@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>NiFi External UI</title>
+    <style>
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        margin-top: 20px;
+      }
+      td,
+      th {
+        padding: 8px 12px;
+        border: 1px solid #ccc;
+      }
+      select {
+        padding: 5px;
+      }
+      button {
+        padding: 4px 10px;
+        margin-right: 5px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>NiFi Process Groups</h1>
+    <input type="text" id="tokenInput" placeholder="Nhập Bearer Token..." />
+    <button onclick="sendToken()">Cập nhật token</button>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>ID</th>
+          <th>Actions</th>
+          <th>Parameter</th>
+        </tr>
+      </thead>
+      <tbody id="pgTableBody"></tbody>
+    </table>
+    <h2>NiFi Test Mapping (Raw JSON)</h2>
+
+    <div style="margin-bottom: 10px">
+      <label>Request Body (JSON)</label>
+      <textarea id="rawRequestBody" rows="8" style="width: 100%" data-value="" placeholder="Paste toàn bộ JSON body vào đây">
+{
+  "ticketId": "TK001",
+  "afterTaskData": {
+    "custId": "CUST01",
+    "orgIn": "ORG01"
+  },
+  "formInputStr": [
+    {
+      "code": "idhoso",
+      "value": "HS001"
+    },
+    {
+      "code": "TableTTNV",
+      "value": [
+        {
+          "checked": true,
+          "nguoiPhaiTHA": "Nguyễn Văn A",
+          "soTienQD": 1000000
+        }
+      ]
+    }
+  ]
+}</textarea
+      >
+    </div>
+
+    <button onclick="callNifiTestMapping()">Send to NiFi</button>
+
+    <div style="margin-top: 10px">
+      <label>Mapping Result</label>
+      <textarea id="mappingResult" rows="8" style="width: 100%" readonly></textarea>
+    </div>
+
+    <script>
+      let allContexts = []; // chứa toàn bộ parameter contexts
+
+      // ================================
+      // 1. Lấy tất cả parameter contexts
+      // ================================
+      function loadAllParameterContexts() {
+        fetch('/parameter-contexts')
+          .then(r => r.json())
+          .then(data => {
+            allContexts = data || [];
+            console.log('Loaded Parameter Contexts:', allContexts);
+            loadProcessGroups();
+          })
+          .catch(err => console.error('Load parameter contexts error:', err));
+      }
+
+      // ================================
+      // 2. Lấy danh sách PG từ backend
+      // ================================
+
+      function loadProcessGroups() {
+        fetch('/process-groups-list')
+          .then(r => r.json())
+          .then(data => {
+            console.log('1', data);
+            // Truy xuất đúng mảng processGroups
+            let groups = [];
+
+            if (data.processGroupFlow && data.processGroupFlow.flow && Array.isArray(data.processGroupFlow.flow.processGroups)) {
+              groups = data.processGroupFlow.flow.processGroups;
+            } else if (Array.isArray(data.processGroups)) {
+              groups = data.processGroups;
+            } else {
+              console.error('Không tìm thấy mảng processGroups trong response:', data);
+            }
+            renderProcessGroups(groups);
+          })
+          .catch(err => console.error('Load PG error:', err));
+      }
+      // ================================
+      // 3. Render bảng PG
+      // ================================
+      function renderProcessGroups(groups) {
+        const tbody = document.getElementById('pgTableBody');
+        tbody.innerHTML = '';
+
+        groups.forEach(pg => {
+          const tr = document.createElement('tr');
+
+          tr.innerHTML += `<td>${pg.name}</td>`;
+          tr.innerHTML += `<td>${pg.id}</td>`;
+          tr.innerHTML += `
+            <td>
+                <button onclick="updateState('${pg.id}','start')">Start</button>
+                <button onclick="updateState('${pg.id}','stop')">Stop</button>
+            </td>
+        `;
+
+          const tdParam = document.createElement('td');
+          const select = document.createElement('select');
+
+          select.onchange = () => updateParameterContext(pg.id, select.value);
+
+          const emptyOption = document.createElement('option');
+          emptyOption.value = '';
+          emptyOption.textContent = '-- Select Parameter Context --';
+          select.appendChild(emptyOption);
+
+          // Lặp qua tất cả context
+          allContexts.forEach(ctx => {
+            const ctxId = ctx.id; // ID thực sự dùng để PUT
+            const ctxName = ctx.component.name; // Tên hiển thị
+
+            const used = ctx.usedByPGs && ctx.usedByPGs.includes(pg.name);
+
+            const opt = document.createElement('option');
+            opt.value = ctxId; // gửi id lên backend
+            opt.textContent = ctxName; // chỉ hiển thị tên context
+            if (used) opt.selected = true;
+
+            select.appendChild(opt);
+          });
+
+          tdParam.appendChild(select);
+          tr.appendChild(tdParam);
+          tbody.appendChild(tr);
+        });
+      }
+
+      // ================================
+      // 4. Start / Stop PG
+      // ================================
+      function updateState(groupId, action) {
+        fetch(`/process-groups/${groupId}/${action}`, { method: 'POST' })
+          .then(r => r.text())
+          .then(alert)
+          .catch(alert);
+      }
+
+      // ================================
+      // 5. Cập nhật Parameter Context
+      // ================================
+      function updateParameterContext(pgId, pcId) {
+        fetch(`/process-groups/${pgId}/set-parameter-context`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pcId }),
+        })
+          .then(r => r.text())
+          .then(alert)
+          .catch(err => alert(err));
+      }
+
+      function sendToken() {
+        const token = document.getElementById('tokenInput').value;
+
+        fetch('/update-token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token }),
+        })
+          .then(r => r.text())
+          .then(alert)
+          .catch(err => alert(err));
+      }
+
+      function callNifiTestMapping() {
+        const rawBody = document.getElementById('rawRequestBody').value;
+
+        if (!rawBody) {
+          alert('Body rỗng');
+          return;
+        }
+
+        // validate JSON trước khi gửi
+        try {
+          JSON.parse(rawBody);
+        } catch (e) {
+          alert('JSON không hợp lệ');
+          return;
+        }
+
+        fetch('/nifi-test-mapping', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: rawBody,
+        })
+          .then(res => {
+            if (!res.ok) throw new Error('Call API failed');
+            console.log('res', res);
+            return res.json();
+          })
+          .then(data => {
+            document.getElementById('mappingResult').value = JSON.stringify(data, null, 2);
+          })
+          .catch(err => {
+            console.error(err);
+            alert('Lỗi khi gọi mapping');
+          });
+      }
+
+      // INIT
+      loadAllParameterContexts();
+    </script>
+  </body>
+</html>

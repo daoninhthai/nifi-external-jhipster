@@ -210,3 +210,7 @@ jhipster:
 # ===================================================================
 
 # application:
+nifi:
+  base:
+    url: http://localhost:8080
+    urlHttp: http://localhost:8081
